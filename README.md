@@ -1,4 +1,4 @@
-# Secret Santa - Noeli Iwacu
+# Secret Santa - Noeli Iwacu V2.2
 
 Application web permettant d'organiser un Secret Santa entre plusieurs participants.
 
@@ -8,10 +8,11 @@ Le projet a d'abord été créé pour être utilisé avec ma famille, puis amél
 
 - Création d'une fête avec un code unique
 - Protection de l'administration avec un PIN
-- Ajout des participants avec leur groupe familial
+- Gestion des familles facultative à la création de la fête
+- Ajout des participants, avec groupe familial lorsque l'option est activée
 - Wishlist de maximum 3 cadeaux
 - Tirage automatique
-- Le tirage essaie d'éviter les personnes du même groupe familial
+- Le tirage essaie d'éviter les personnes du même groupe familial lorsque l'option est activée
 - Envoi du résultat par email
 - Tableau de bord pour l'organisateur
 
@@ -124,3 +125,7 @@ Quelques améliorations ont été ajoutées pendant la V2 :
 - Protection de la liste des participants et des actions de tirage avec le PIN administrateur
 - Échappement du contenu utilisateur dans les emails HTML
 - Génération des codes de fête avec `crypto.randomInt`
+
+## À étudier pour la V3
+
+- Quand le tirage privilégie les échanges entre familles, répartir autant que possible les destinataires d'une même famille entre plusieurs familles donneuses. Conserver une attribution par personne dans chaque sens et la priorité donnée à la réduction des échanges au sein d'une même famille.

@@ -47,6 +47,19 @@ function noLeaksOrSending() {
     expect(api.sendNotification).not.toHaveBeenCalled();
     expect(screen.queryByRole('button', { name: /renvoyer/i })).not.toBeInTheDocument();
 }
+
+test('sans familles : liste simple et formulaire admin sans selecteur', async () => {
+    api.getParty.mockResolvedValue({ success: true, party: { name: 'Fete test', familiesEnabled: false, families: [] } });
+    open(); await login();
+    expect(screen.queryByRole('heading', { name: /Famille A/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Alice' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Ajouter un participant' }));
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Annuler' }));
+    fireEvent.click(screen.getByRole('button', { name: /Modifier l’inscription de Alice/ }));
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Nom')).toHaveValue('Alice');
+});
 beforeEach(() => {
     jest.resetAllMocks();
     sessionStorage.clear(); localStorage.clear();

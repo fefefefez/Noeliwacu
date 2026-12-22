@@ -88,7 +88,7 @@ export default function JoinParty() {
             const data = await addParticipant(partyCode, {
                 name: formData.name,
                 email: formData.email,
-                familyGroup: formData.familyGroup,
+                ...(partyInfo.familiesEnabled !== false ? { familyGroup: formData.familyGroup } : {}),
                 wishList
             });
 
@@ -191,7 +191,7 @@ export default function JoinParty() {
                                 </small>
                             </div>
 
-                            <div>
+                            {partyInfo.familiesEnabled !== false && <div>
                                 <label>Votre Famille *</label>
                                 <select
                                     value={formData.familyGroup}
@@ -208,7 +208,7 @@ export default function JoinParty() {
                                         </option>
                                     ))}
                                 </select>
-                            </div>
+                            </div>}
 
                             <div style={{ marginTop: '20px' }}>
                                 <label>Wishlist (optionnel - max 3 articles)</label>

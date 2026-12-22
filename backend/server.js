@@ -33,8 +33,8 @@ app.use((req, res, next) => {
 // Route racine
 app.get("/", (req, res) => {
     res.json({
-        message: "Secret Santa API V2",
-        version: "2.0",
+        message: "Secret Santa API V2.2",
+        version: "2.2",
         endpoints: {
             parties: {
                 createParty: 'POST /api/parties',

@@ -296,6 +296,7 @@ function Dashboard({ code }) {
         distributionRef.current?.pause();
     }
 
+    const familiesEnabled = partyInfo?.familiesEnabled !== false;
     const participantsByFamily = participants.reduce((groups, person) => {
         const family = person.familyGroup || 'Non précisée';
         if (!groups.has(family)) groups.set(family, []);
@@ -328,9 +329,9 @@ function Dashboard({ code }) {
                 <p><strong>Party Code :</strong> {code}</p>
                 {partyInfo.budget != null && <p><strong>Budget :</strong> {partyInfo.budget}€</p>}
                 {partyInfo.date && <p><strong>Date :</strong> {new Date(partyInfo.date).toLocaleDateString('fr-FR')}</p>}
-                <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+                {familiesEnabled && <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
                     {partyInfo.families.map(family => <span key={family} className="family-badge">{family}</span>)}
-                </div>
+                </div>}
             </section>}
 
             <section className="card">
@@ -338,13 +339,13 @@ function Dashboard({ code }) {
                 {!drawKnown && <button type="button" disabled={!canManageParticipants || participants.length >= 100}
                     onClick={() => { setParticipantForm({ person: null }); setParticipantNotice(null); }}>Ajouter un participant</button>}
                 {!drawKnown && participantForm && <AdminParticipantForm key={participantForm.person?._id ?? 'new'}
-                    person={participantForm.person} families={partyInfo?.families ?? []} disabled={!canManageParticipants}
+                    person={participantForm.person} families={partyInfo?.families ?? []} familiesEnabled={familiesEnabled} disabled={!canManageParticipants}
                     onSave={values => saveParticipant('save', participantForm.person, values)} onCancel={() => setParticipantForm(null)} />}
                 {participantNotice && <p role={participantNotice.error ? 'alert' : 'status'}
                     className={participantNotice.error ? 'alert alert-error' : 'alert alert-success'}>{participantNotice.text}</p>}
                 {!participants.length && <p>{loading ? 'Chargement des participants…' : 'Aucun participant chargé.'}</p>}
-                {Array.from(participantsByFamily, ([family, members]) => <div key={family}>
-                    <h3>Famille {family} ({members.length})</h3>
+                {(familiesEnabled ? Array.from(participantsByFamily) : [['all', participants]]).map(([family, members]) => <div key={family}>
+                    {familiesEnabled && <h3>Famille {family} ({members.length})</h3>}
                     {members.map(person => <div key={person._id} className="participant-item"><div className="participant-info">
                         <h3>{person.name}</h3><p>📧 {person.email}</p>
                         {person.wishList?.length > 0 && <p>🎁 Liste : {person.wishList.join(', ')}</p>}

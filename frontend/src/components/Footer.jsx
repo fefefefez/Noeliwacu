@@ -39,7 +39,7 @@ export default function Footer() {
 
                 <span style={{ opacity: 0.5 }}>•</span>
 
-                <span>🎅 Secret Santa V2.0</span>
+                <span>🎅 Secret Santa V2.2</span>
 
                 <span style={{ opacity: 0.5 }}>•</span>
 

@@ -731,6 +731,64 @@ test('recette locale : création, 56 participants, corrections, tirage et distri
     } finally { delete require.cache[emailPath]; }
 });
 
+test('fete sans familles : creation, inscriptions, administration et tirage officiel', async () => {
+    const created = await request('/api/parties', { pin: null, body: {
+        name: 'Fete amis', familiesEnabled: false, adminPin: '1234'
+    } });
+    assert.equal(created.status, 201);
+    assert.equal(created.body.party.familiesEnabled, false);
+    assert.deepEqual(created.body.party.families, []);
+    assert.equal(created.body.party.preferCrossFamily, false);
+    const { code } = created.body.party;
+    const partyUrl = `/api/parties/${code}`;
+    const people = `/api/participants/party/${code}`;
+    assert.equal((await request(partyUrl, { method: 'GET', pin: null })).body.party.familiesEnabled, false);
+    const body = { name: 'Alice', email: 'shared@example.invalid' };
+    assert.equal((await request(people, { pin: null, body })).status, 201);
+    assert.equal((await request(people, { pin: null, body })).status, 409);
+    const bob = await request(`${people}/admin`, { body: { ...body, name: 'Bob', familyGroup: 'A' } });
+    assert.equal(bob.status, 201);
+    assert.equal(bob.body.participant.familyGroup, undefined);
+    const id = bob.body.participant._id;
+    assert.equal((await request(`${people}/admin/${id}`, { method: 'PATCH', body: { name: 'Robert' } })).status, 200);
+    const party = await Party.findOne({ code });
+    assert.equal(await Participant.countDocuments({ partyId: party._id, familyGroup: { $exists: true } }), 0);
+    const preview = await request(`${partyUrl}/draw/preview`, { body: { adminPin: '1234' } });
+    assert.equal(preview.status, 200);
+    assert.deepEqual(preview.body.preview, { totalParticipants: 2, totalPairs: 2 });
+    const draw = await request(`${partyUrl}/draw/prepare`);
+    assert.equal(draw.status, 201);
+    assertPrivate(draw);
+    const saved = await Party.findById(party._id);
+    assert.equal(saved.pairsGenerated.length, 2);
+    assert.ok(saved.pairsGenerated.every(pair => !pair.giverId.equals(pair.receiverId)));
+    assert.equal(saved.notifications.filter(notification => notification.status === 'pending').length, 2);
+    assert.equal((await request(`${partyUrl}/draw/prepare`)).status, 409);
+    assert.equal((await request(`${people}/admin/${id}`, { method: 'DELETE' })).status, 403);
+});
+
+for (const count of [31, 56]) {
+    test(`tirage sans familles : ${count} participants`, async () => {
+        const party = await Party.create({ code: 'TEST21', name: 'Amis', familiesEnabled: false,
+            families: [], preferCrossFamily: false, adminPinHash: pinHash });
+        await Participant.insertMany(Array.from({ length: count }, (_, i) => ({
+            partyId: party._id, name: `FIXTURE ${i}`, email: 'shared@example.invalid'
+        })));
+        assert.equal((await request()).status, 201);
+        await assertComplete(count);
+    });
+}
+
+test('fete historique sans option : familles toujours obligatoires, aucune migration', async () => {
+    const party = await seed(0);
+    await Party.collection.updateOne({ _id: party._id }, { $unset: { familiesEnabled: '' } });
+    const read = await request('/api/parties/TEST21', { method: 'GET', pin: null });
+    assert.equal(read.body.party.familiesEnabled, true);
+    assert.equal((await register('Alice', { familyGroup: undefined })).status, 400);
+    assert.equal((await register('Alice')).status, 201);
+    assert.equal((await Party.collection.findOne({ _id: party._id })).familiesEnabled, undefined);
+});
+
 test('ancien envoi desactive et aucun appel SMTP dans toute la suite', async () => {
     await seed();
     const response = await request('/api/parties/TEST21/draw/send');

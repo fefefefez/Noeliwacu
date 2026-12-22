@@ -16,6 +16,19 @@ function openRegistration() {
     </MemoryRouter>);
 }
 
+test('sans familles : inscription sans selecteur ni champ famille dans la requete', async () => {
+    getParty.mockResolvedValue({ success: true, party: { name: 'Fete test', familiesEnabled: false, families: [] } });
+    addParticipant.mockResolvedValue({ success: true });
+    openRegistration();
+    const wish = await screen.findByPlaceholderText('Idée cadeau 1');
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+    fireEvent.change(screen.getByPlaceholderText('ex: Jean Bagabo'), { target: { value: 'Alice' } });
+    fireEvent.change(screen.getByPlaceholderText('ex: jean@exemple.com'), { target: { value: 'alice@example.invalid' } });
+    fireEvent.submit(wish.form);
+    expect(await screen.findByText(/Vous avez rejoint la fête/)).toBeInTheDocument();
+    expect(addParticipant).toHaveBeenCalledWith('TEST21', { name: 'Alice', email: 'alice@example.invalid', wishList: [] });
+});
+
 test('un souhait trop long ne quitte pas le formulaire et peut être corrigé', async () => {
     getParty.mockResolvedValue({ success: true, party: { name: 'Fête test', families: ['A'] } });
     addParticipant.mockResolvedValue({ success: true });

@@ -67,9 +67,10 @@ async function generateDrawPreview(req, res) {
 
         logger.info(`🎲 Génération d'un aperçu pour la party (${participants.length} participants)`);
 
-        const pairs = generatePairs(participants, party.preferCrossFamily);
+        const familiesEnabled = party.familiesEnabled !== false;
+        const pairs = generatePairs(participants, familiesEnabled && party.preferCrossFamily !== false);
         validatePairs(pairs);
-        const preview = generatePreview(pairs);
+        const preview = familiesEnabled ? generatePreview(pairs) : null;
 
         logger.info(`✅ Aperçu du tirage généré pour la partie`);
 
@@ -79,11 +80,13 @@ async function generateDrawPreview(req, res) {
             message: 'Tirage généré avec succès',
             preview: {
                 totalParticipants: participants.length,
-                totalPairs: preview.totalPairs,
-                crossFamily: preview.crossFamily,
-                intraFamily: preview.intraFamily,
-                percentage: preview.percentage,
-                quality: preview.quality
+                totalPairs: pairs.length,
+                ...(familiesEnabled ? {
+                    crossFamily: preview.crossFamily,
+                    intraFamily: preview.intraFamily,
+                    percentage: preview.percentage,
+                    quality: preview.quality
+                } : {})
             }
         });
     } catch (error) {
@@ -118,7 +121,7 @@ async function prepareDraw(req, res) {
                 throw new PartyOperationError(400, 'Pas assez de participants pour effectuer le tirage');
             }
 
-            const pairs = generatePairs(participants, party.preferCrossFamily);
+            const pairs = generatePairs(participants, party.familiesEnabled !== false && party.preferCrossFamily !== false);
             validatePairs(pairs);
 
             // validatePairs assure unicite et absence d'auto-attribution. On verifie

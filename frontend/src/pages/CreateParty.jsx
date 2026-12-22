@@ -7,6 +7,7 @@ export default function CreateParty() {
     const [formData, setFormData] = useState({
         name: '',
         adminPin: '',
+        familiesEnabled: true,
         families: ['', ''],
         budget: '',
         date: ''
@@ -36,9 +37,9 @@ export default function CreateParty() {
         setError('');
         setLoading(true);
 
-        const validFamilies = formData.families.filter(f => f.trim());
+        const validFamilies = formData.familiesEnabled ? formData.families.filter(f => f.trim()) : [];
 
-        if (validFamilies.length < 2) {
+        if (formData.familiesEnabled && validFamilies.length < 2) {
             setError('Vous devez avoir au moins 2 familles');
             setLoading(false);
             return;
@@ -48,6 +49,7 @@ export default function CreateParty() {
             const data = await createParty({
                 name: formData.name,
                 adminPin: formData.adminPin,
+                familiesEnabled: formData.familiesEnabled,
                 families: validFamilies,
                 budget: formData.budget ? parseInt(formData.budget) : undefined,
                 date: formData.date || undefined
@@ -136,7 +138,13 @@ export default function CreateParty() {
                         </div>
 
                         {/* Family Groups */}
-                        <div style={{ marginTop: '20px' }}>
+                        <label style={{ display: 'flex', alignItems: 'center', gap: '10px', marginTop: '20px' }}>
+                            <input type="checkbox" checked={formData.familiesEnabled}
+                                onChange={e => setFormData({ ...formData, familiesEnabled: e.target.checked })}
+                                style={{ width: 'auto', margin: 0 }} />
+                            Activer la gestion par familles
+                        </label>
+                        {formData.familiesEnabled && <div style={{ marginTop: '20px' }}>
                             <label>Familles * (min. 2)</label>
 
                             {formData.families.map((family, index) => (
@@ -209,7 +217,7 @@ export default function CreateParty() {
                             >
                                 + Ajouter une Famille
                             </button>
-                        </div>
+                        </div>}
 
                         {/* Error Message */}
                         {error && (

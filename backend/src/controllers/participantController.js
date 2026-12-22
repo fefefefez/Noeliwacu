@@ -26,12 +26,7 @@ function normalizeParticipant(body, partial = false) {
         }
         values.email = email.trim().toLowerCase();
     }
-    if (!partial || familyGroup !== undefined) {
-        if (typeof familyGroup !== 'string' || !familyGroup.trim()) {
-            throw new PartyOperationError(400, 'Le groupe familial est obligatoire.');
-        }
-        values.familyGroup = familyGroup.trim();
-    }
+    if (familyGroup !== undefined) values.familyGroup = familyGroup;
     if (!partial || wishList !== undefined) {
         const wishes = wishList ?? [];
         if (!Array.isArray(wishes) || wishes.some(item => typeof item !== 'string')) {
@@ -54,8 +49,15 @@ function assertOpen(party) {
     }
 }
 
-function assertFamily(party, familyGroup) {
-    if (!party.families.includes(familyGroup)) throw new PartyOperationError(400, 'Choisissez une famille définie pour cette fête.');
+function participantValuesForParty(party, values, existingFamily) {
+    const { familyGroup, ...fields } = values;
+    if (party.familiesEnabled === false) return fields;
+    const selected = Object.hasOwn(values, 'familyGroup') ? familyGroup : existingFamily;
+    if (typeof selected !== 'string' || !selected.trim()) {
+        throw new PartyOperationError(400, 'Le groupe familial est obligatoire.');
+    }
+    if (!party.families.includes(selected.trim())) throw new PartyOperationError(400, 'Choisissez une famille définie pour cette fête.');
+    return { ...fields, familyGroup: selected.trim() };
 }
 
 async function assertUnique(partyId, name, email, session, exceptId) {
@@ -103,11 +105,11 @@ async function addParticipant(req, res) {
         const filter = admin ? { _id: req.party._id } : { code: req.params.code };
         const participant = await withPartyTransaction(filter, async (party, session) => {
             assertOpen(party);
-            assertFamily(party, values.familyGroup);
+            const fields = participantValuesForParty(party, values);
             const count = await Participant.countDocuments({ partyId: party._id }).session(session);
             if (count >= 100) throw new PartyOperationError(400, 'Limite de participants atteinte (100 maximum).');
             await assertUnique(party._id, values.name, values.email, session);
-            const entry = new Participant({ _id: participantId, partyId: party._id, ...values });
+            const entry = new Participant({ _id: participantId, partyId: party._id, ...fields });
             await entry.save({ session });
             return entry;
         }, {
@@ -139,8 +141,11 @@ function mutateParticipant(remove) {
                     await Participant.deleteOne(filter, { session });
                     return entry;
                 }
-                entry.set(changes);
-                assertFamily(party, entry.familyGroup);
+                const fields = participantValuesForParty(party, changes, entry.familyGroup);
+                if (!Object.keys(fields).length) {
+                    throw new PartyOperationError(400, 'Indiquez au moins un champ à modifier.');
+                }
+                entry.set(fields);
                 await assertUnique(party._id, entry.name, entry.email, session, entry._id);
                 await entry.save({ session });
                 return entry;

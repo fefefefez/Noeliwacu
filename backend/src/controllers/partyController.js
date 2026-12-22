@@ -8,7 +8,7 @@ const logger = require('../../logs/logger');
  * @route POST /api/parties
  */
 async function createParty(req, res) {
-    const { name, budget, date, families, preferCrossFamily, adminPin } = req.body;
+    const { name, budget, date, families, familiesEnabled = true, preferCrossFamily, adminPin } = req.body;
 
     logger.info('POST /api/parties - Tentative de création de party');
 
@@ -29,7 +29,11 @@ async function createParty(req, res) {
         });
     }
 
-    if (!families || families.length < 2) {
+    if (typeof familiesEnabled !== 'boolean') {
+        return res.status(400).json({ success: false, message: 'Option familles invalide.' });
+    }
+    if (familiesEnabled && (!Array.isArray(families) || families.length < 2 ||
+        families.some(family => typeof family !== 'string' || !family.trim()))) {
         logger.warn('❌ Validation échouée : Moins de 2 familles fournies');
         return res.status(400).json({
             success: false,
@@ -53,8 +57,9 @@ async function createParty(req, res) {
             name,
             budget: budget || null,
             date: date || null,
-            families,
-            preferCrossFamily: preferCrossFamily !== false,
+            familiesEnabled,
+            families: familiesEnabled ? families : [],
+            preferCrossFamily: familiesEnabled && preferCrossFamily !== false,
             adminPinHash: await hashPin(adminPin)
         });
 
@@ -69,6 +74,7 @@ async function createParty(req, res) {
                 name,
                 budget: party.budget,
                 date: party.date,
+                familiesEnabled: party.familiesEnabled !== false,
                 families: party.families,
                 preferCrossFamily: party.preferCrossFamily
             }
@@ -111,6 +117,7 @@ async function getParty(req, res) {
                 name: party.name,
                 budget: party.budget,
                 date: party.date,
+                familiesEnabled: party.familiesEnabled !== false,
                 families: party.families,
                 drawDone: party.drawDone,
                 preferCrossFamily: party.preferCrossFamily

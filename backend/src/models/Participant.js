@@ -18,8 +18,7 @@ const participantSchema = new mongoose.Schema({
         lowercase: true // Emails en minuscules pour cohérence
     },
     familyGroup: {
-        type: String,
-        required: true // Doit correspondre à une des familles définies dans Party.families
+        type: String // Obligatoire dans le contrôleur si la fête utilise les familles.
     },
     wishList: [{
         type: String,

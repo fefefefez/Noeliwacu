@@ -77,6 +77,7 @@ const partySchema = new mongoose.Schema({
     date: {
         type: Date,
     },
+    familiesEnabled: { type: Boolean, default: true },
     families: [{ // Liste des familles predefinies par l'organisateur
         type: String,
         required: true
