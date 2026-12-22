@@ -1,7 +1,8 @@
 const { adminPinLimiter } = require('../middleware/rateLimit');
 const express = require('express');
 const router = express.Router();
-const { createParty, getParty } = require('../controllers/partyController');
+const { createParty, getParty, deleteParty } = require('../controllers/partyController');
+const { verifyAdminPin } = require('../middleware/auth');
 const { isValidAdminPin } = require('../utils/validators');
 const { verifiyPin } = require('../utils/helpers');
 const Party = require('../models/Party');
@@ -14,6 +15,8 @@ router.post('/', createParty);
 
 // GET /api/parties/:code - récupérer les détails d'une party
 router.get('/:code', getParty);
+
+router.delete('/:code', adminPinLimiter, verifyAdminPin, deleteParty);
 
 // POST /api/parties/:code/verify-pin - Vérifier le PIN administrateur
 router.post('/:code/verify-pin', adminPinLimiter, async (req, res) => {

@@ -789,6 +789,165 @@ test('fete historique sans option : familles toujours obligatoires, aucune migra
     assert.equal((await Party.collection.findOne({ _id: party._id })).familiesEnabled, undefined);
 });
 
+const removeParty = (pin = '1234') => request('/api/parties/TEST21', { method: 'DELETE', pin });
+
+test('suppression : PIN obligatoire, fête ciblée et coordonnées partagées préservées ailleurs', async () => {
+    const party = await seed();
+    const other = await Party.create({ code: 'AUTRE1', name: 'Autre fête', adminPinHash: pinHash, families: ['A', 'B'] });
+    await Participant.create({ partyId: other._id, name: 'FIXTURE 0', email: 'shared@example.invalid', familyGroup: 'A', wishList: ['Livre'] });
+    const otherBefore = await Party.findById(other._id).lean();
+    const peopleBefore = await Participant.find({ partyId: other._id }).lean();
+    assert.equal((await removeParty(null)).status, 401);
+    assert.equal((await removeParty('abc')).status, 400);
+    assert.equal((await removeParty('9999')).status, 403);
+    assert.equal(await Participant.countDocuments({ partyId: party._id }), 2);
+    assert.equal((await removeParty()).status, 200);
+    assert.equal(await Party.findById(party._id), null);
+    assert.equal(await Participant.countDocuments({ partyId: party._id }), 0);
+    assert.deepEqual(await Party.findById(other._id).lean(), otherBefore);
+    assert.deepEqual(await Participant.find({ partyId: other._id }).lean(), peopleBefore);
+    assert.equal((await removeParty()).status, 404);
+});
+
+test('suppression après tirage : paires, notifications et participants supprimés ensemble', async () => {
+    const party = await seed();
+    assert.equal((await request()).status, 201);
+    const drawn = await assertComplete(2);
+    assert.equal(drawn.notifications.length, 2);
+    assert.deepEqual((await removeParty()).body, { success: true, outcome: 'confirmed' });
+    assert.equal(await Party.findById(party._id), null);
+    assert.equal(await Participant.countDocuments({ partyId: party._id }), 0);
+    assert.equal((await request()).status, 404);
+});
+
+test('suppression ancienne V2 : document sans version ni suivi V2.1', async () => {
+    const party = await seed();
+    await Party.collection.updateOne({ _id: party._id }, { $unset: { __v: '', familiesEnabled: '' }, $set: { drawDone: true } });
+    assert.equal((await removeParty()).status, 200);
+    assert.equal(await Party.findById(party._id), null);
+    assert.equal(await Participant.countDocuments({ partyId: party._id }), 0);
+});
+
+test('suppression annulée après effacement transactionnel des participants', async t => {
+    const party = await seed();
+    const before = await Party.findById(party._id).lean();
+    const people = await Participant.find({ partyId: party._id }).lean();
+    t.mock.method(Party.collection, 'deleteOne', async () => { throw new Error('Erreur injectée'); });
+    const result = await removeParty();
+    assert.equal(result.status, 500);
+    assert.equal(result.body.outcome, 'rejected');
+    assert.deepEqual(await Party.findById(party._id).lean(), before);
+    assert.deepEqual(await Participant.find({ partyId: party._id }).lean(), people);
+    assert.ok(wire.some(event => event.name === 'abortTransaction'));
+});
+
+for (const operation of ['tirage', 'inscription']) {
+    test(`${operation} concurrent : opération première, suppression refusée après conflit`, { timeout: 30000 }, async t => {
+        const party = await seed();
+        const gate = operation === 'tirage' ? pauseAfter(t, Party.collection, 'findOneAndUpdate', (filter, update) => update.$set?.drawDone) :
+            pauseAfter(t, Participant.collection, 'insertOne');
+        const first = operation === 'tirage' ? request() : register('ALICE');
+        await gate.reached;
+        const deletion = removeParty();
+        try { await waitUntil(() => wire.some(isConflict)); } finally { gate.release(); }
+        assert.equal((await first).status, 201);
+        const result = await deletion;
+        assert.equal(result.status, 409);
+        assert.equal(result.body.code, 'PARTY_CHANGED');
+        assert.equal(await Participant.countDocuments({ partyId: party._id }), operation === 'tirage' ? 2 : 3);
+        assert.ok(await Party.findById(party._id));
+    });
+}
+
+test('suppression première : tirage et inscription concurrents refusés sans données orphelines', { timeout: 30000 }, async t => {
+    const party = await seed();
+    const gate = pauseAfter(t, Participant.collection, 'deleteMany');
+    const deletion = removeParty();
+    await gate.reached;
+    const preparation = request();
+    const registration = register('ALICE');
+    try { await waitUntil(() => wire.some(isConflict)); } finally { gate.release(); }
+    assert.equal((await deletion).status, 200);
+    assert.equal((await preparation).status, 404);
+    assert.equal((await registration).status, 404);
+    assert.equal(await Party.findById(party._id), null);
+    assert.equal(await Participant.countDocuments({ partyId: party._id }), 0);
+});
+
+test('réservation SMTP première : suppression refusée tant que sending, puis autorisée', async () => {
+    await seed();
+    assert.equal((await request()).status, 201);
+    const party = await assertComplete(2);
+    const service = require('../src/services/notificationService');
+    const target = { partyId: party._id, drawId: party.drawId, participantId: party.drawParticipantIds[0] };
+    const reservation = await service.reserveNotification(target);
+    assert.ok(reservation);
+    const refused = await removeParty();
+    assert.equal(refused.status, 409);
+    assert.equal(refused.body.code, 'NOTIFICATION_IN_PROGRESS');
+    assert.equal(await Participant.countDocuments({ partyId: party._id }), 2);
+    assert.ok(await service.recordResult({ ...target, attemptId: reservation.attemptId, result: { ...reservation, status: 'uncertain' } }));
+    assert.equal((await removeParty()).status, 200);
+});
+
+test('suppression première : la réservation SMTP concurrente ne peut plus être confirmée', { timeout: 30000 }, async t => {
+    await seed();
+    assert.equal((await request()).status, 201);
+    const party = await assertComplete(2);
+    const service = require('../src/services/notificationService');
+    const target = { partyId: party._id, drawId: party.drawId, participantId: party.drawParticipantIds[0] };
+    const gate = pauseAfter(t, Participant.collection, 'deleteMany');
+    const deletion = removeParty();
+    await gate.reached;
+    const reservationStarted = deferred();
+    const original = Party.collection.findOneAndUpdate;
+    t.mock.method(Party.collection, 'findOneAndUpdate', function (...args) {
+        if (args[1]?.$set?.['notifications.$[n].status'] === 'sending') reservationStarted.resolve();
+        return original.apply(this, args);
+    });
+    const reserving = service.reserveNotification(target);
+    try { await reservationStarted.promise; } finally { gate.release(); }
+    assert.equal((await deletion).status, 200);
+    assert.equal(await reserving, null);
+    assert.equal(await Party.findById(party._id), null);
+    assert.equal(await Participant.countDocuments({ partyId: party._id }), 0);
+});
+
+test('réservation entre la vérification PIN et la transaction : suppression refusée', { timeout: 30000 }, async t => {
+    await seed();
+    assert.equal((await request()).status, 201);
+    const party = await assertComplete(2);
+    const service = require('../src/services/notificationService');
+    const target = { partyId: party._id, drawId: party.drawId, participantId: party.drawParticipantIds[0] };
+    const gate = pauseAfter(t, Party.collection, 'findOne', filter => filter.code === 'TEST21');
+    const deletion = removeParty();
+    await gate.reached;
+    try { assert.ok(await service.reserveNotification(target)); } finally { gate.release(); }
+    const result = await deletion;
+    assert.equal(result.status, 409);
+    assert.equal(result.body.code, 'NOTIFICATION_IN_PROGRESS');
+    assert.equal(await Participant.countDocuments({ partyId: party._id }), 2);
+    assert.ok(await Party.findById(party._id));
+});
+
+test('suppression : confirmation perdue après commit réel, relecture sans second effacement', async t => {
+    const party = await seed();
+    const startSession = mongoose.connection.startSession;
+    t.mock.method(mongoose.connection, 'startSession', async function (...args) {
+        const session = await startSession.apply(this, args);
+        const commit = session.commitTransaction;
+        t.mock.method(session, 'commitTransaction', async function (...commitArgs) {
+            await commit.apply(this, commitArgs);
+            throw new mongoose.mongo.MongoOperationTimeoutError('Confirmation perdue après commit réel');
+        });
+        return session;
+    });
+    assert.deepEqual((await removeParty()).body, { success: true, outcome: 'confirmed' });
+    assert.equal(await Party.findById(party._id), null);
+    assert.equal(await Participant.countDocuments({ partyId: party._id }), 0);
+    assert.equal(wire.filter(event => event.kind === 'started' && event.coordination).length, 1);
+});
+
 test('ancien envoi desactive et aucun appel SMTP dans toute la suite', async () => {
     await seed();
     const response = await request('/api/parties/TEST21/draw/send');

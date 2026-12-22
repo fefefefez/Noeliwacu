@@ -1,4 +1,4 @@
-# Secret Santa - Noeli Iwacu V2.2
+# Secret Santa - Noeli Iwacu V2.3
 
 Application web permettant d'organiser un Secret Santa entre plusieurs participants.
 
@@ -15,6 +15,7 @@ Le projet a d'abord été créé pour être utilisé avec ma famille, puis amél
 - Le tirage essaie d'éviter les personnes du même groupe familial lorsque l'option est activée
 - Envoi du résultat par email
 - Tableau de bord pour l'organisateur
+- Suppression définitive de la fête et de ses données par l'organisateur, après confirmation du PIN
 
 ## Technologies
 

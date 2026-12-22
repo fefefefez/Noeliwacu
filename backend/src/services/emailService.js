@@ -137,7 +137,7 @@ function buildMessage(giver, receiver, party, sender) {
 
                     <!-- Note technique -->
                     <p style="color: #999; font-size: 11px; text-align: center; margin-top: 20px;">
-                        Secret Santa V2.2 - Ne pas répondre à cet email
+                        Secret Santa V2.3 - Ne pas répondre à cet email
                     </p>
 
                 </div>

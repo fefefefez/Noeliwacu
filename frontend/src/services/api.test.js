@@ -1,7 +1,22 @@
-import { prepareDraw, getNotifications, sendNotification, addAdminParticipant, updateAdminParticipant, deleteAdminParticipant } from './api';
+import { prepareDraw, getNotifications, sendNotification, addAdminParticipant, updateAdminParticipant, deleteAdminParticipant, deleteParty, getParty } from './api';
 
 beforeEach(() => { global.fetch = jest.fn(); });
 afterEach(() => { jest.useRealTimers(); delete global.fetch; });
+
+test('suppression fête : DELETE ciblé avec nouveau PIN dans le header et aucun retry', async () => {
+    fetch.mockResolvedValue({ ok: false, status: 503, json: async () => ({ success: false, outcome: 'unknown', verificationRequired: true }) });
+    await expect(deleteParty('TEST21', '4321')).rejects.toMatchObject({ status: 503, outcome: 'unknown', verificationRequired: true });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch).toHaveBeenCalledWith(expect.stringMatching(/\/parties\/TEST21$/), expect.objectContaining({
+        method: 'DELETE', headers: { 'X-Admin-Pin': '4321' }, body: undefined
+    }));
+});
+
+test('lecture fête : la vérification distingue un 404 et exclut le cache', async () => {
+    fetch.mockResolvedValue({ ok: false, status: 404, json: async () => ({ success: false }) });
+    await expect(getParty('TEST21')).rejects.toMatchObject({ status: 404 });
+    expect(fetch).toHaveBeenCalledWith(expect.stringMatching(/\/parties\/TEST21$/), { cache: 'no-store' });
+});
 
 test('inscriptions admin : bons verbes, PIN dans le header et conservation du résultat inconnu', async () => {
     const entry = { name: 'Alice', email: 'alice@example.invalid', familyGroup: 'A', wishList: [] };

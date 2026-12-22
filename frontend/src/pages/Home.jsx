@@ -15,7 +15,7 @@ export default function Home() {
     return (
         <>
             <header>
-                <h1>🎄 Noeli Iwacu Secret Santa V2.2 🎅</h1>
+                <h1>🎄 Noeli Iwacu Secret Santa V2.3 🎅</h1>
                 <p>Organisons Secret Santa ensemble !</p>
             </header>
 

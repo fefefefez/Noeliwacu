@@ -23,15 +23,18 @@ export const createParty = async (partyData) => {
 
 export const getParty = async (code) => {
     try {
-        const response = await fetch(`${API_URL}/parties/${code}`);
+        const response = await fetch(`${API_URL}/parties/${code}`, { cache: 'no-store' });
         const data = await response.json();
 
         if (!response.ok) {
-            throw new Error(data.message || `HTTP ${response.status}: ${response.statusText}`);
+            const error = new Error(data.message || `HTTP ${response.status}: ${response.statusText}`);
+            error.status = response.status;
+            throw error;
         }
 
         return data;
     } catch (error) {
+        if (error.status) throw error;
         throw new Error(error.message || 'Erreur de connexion au serveur');
     }
 };
@@ -135,6 +138,7 @@ function participantMutation(code, adminPin, method, participantId, body) {
 export const addAdminParticipant = (code, pin, body) => participantMutation(code, pin, 'POST', undefined, body);
 export const updateAdminParticipant = (code, pin, id, body) => participantMutation(code, pin, 'PATCH', id, body);
 export const deleteAdminParticipant = (code, pin, id) => participantMutation(code, pin, 'DELETE', id);
+export const deleteParty = (code, pin) => adminRequest(`/parties/${encodeURIComponent(code)}`, pin, 'DELETE');
 
 export const prepareDraw = (code, adminPin) => notificationRequest(code, adminPin, 'prepare', 'POST');
 export const getNotifications = (code, adminPin) => notificationRequest(code, adminPin, 'notifications', 'GET');

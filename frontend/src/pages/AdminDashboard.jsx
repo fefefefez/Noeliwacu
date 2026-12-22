@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate, useParams, useLocation } from 'react-router-dom';
 import { getParty, getParticipants, getDrawStatus, prepareDraw, getNotifications, sendNotification, verifyAdminPin } from '../services/api';
 import { createNotificationDistribution, isValidNotificationSnapshot } from '../services/notificationDistribution';
-import { addAdminParticipant, updateAdminParticipant, deleteAdminParticipant } from '../services/api';
+import { addAdminParticipant, updateAdminParticipant, deleteAdminParticipant, deleteParty } from '../services/api';
 import AdminParticipantForm from '../components/AdminParticipantForm';
 
 const statusLabels = {
@@ -69,6 +69,12 @@ function Dashboard({ code }) {
     const [pauseRequested, setPauseRequested] = useState(false);
     const [progress, setProgress] = useState(null);
     const [distributionMessage, setDistributionMessage] = useState('');
+    const [deleteOpen, setDeleteOpen] = useState(false);
+    const [deletePin, setDeletePin] = useState('');
+    const [deleting, setDeleting] = useState(false);
+    const [deleteUnknown, setDeleteUnknown] = useState(false);
+    const [deleteNotice, setDeleteNotice] = useState('');
+    const deleteInFlight = useRef(false);
     const [blockedSends, setBlockedSends] = useState(() => readSendMarkers(code));
     const blockedSendsRef = useRef(blockedSends);
     const distributionRef = useRef(null);
@@ -158,10 +164,11 @@ function Dashboard({ code }) {
         }
     }
 
-    const canManageParticipants = ready && !drawKnown && !verificationRequired && !loading && !preparing && !savingParticipant;
+    const deletionBlocked = deleteOpen || deleting || deleteUnknown;
+    const canManageParticipants = ready && !drawKnown && !verificationRequired && !loading && !preparing && !savingParticipant && !deletionBlocked;
     const canPrepare = canManageParticipants && drawStatus?.canDraw === true;
     async function saveParticipant(action, person, values) {
-        if (!canManageParticipants || participantWrite.current || preparingRef.current) return;
+        if (!canManageParticipants || participantWrite.current || preparingRef.current || deleteInFlight.current) return;
         if (action === 'delete' && !window.confirm(`Supprimer définitivement l’inscription de ${person.name} ?`)) return;
         participantWrite.current = true;
         setSavingParticipant(true);
@@ -194,7 +201,7 @@ function Dashboard({ code }) {
     }
 
     async function handlePrepare() {
-        if (!canPrepare || preparingRef.current || participantWrite.current) return;
+        if (!canPrepare || preparingRef.current || participantWrite.current || deleteInFlight.current) return;
         if (!window.confirm('Préparer le tirage définitif ? Les inscriptions seront clôturées et les attributions seront enregistrées définitivement. Aucun email ne sera envoyé.')) return;
         // Le marqueur precede le POST : un rechargement pendant la requete reste protege.
         if (!markVerification(code, true)) {
@@ -235,10 +242,76 @@ function Dashboard({ code }) {
     }
 
     const validTracking = drawKnown && isValidNotificationSnapshot(tracking);
+    const notificationSending = tracking?.notifications?.some(item => item.status === 'sending') === true;
+    const outstanding = validTracking && (tracking.counts.pending + tracking.counts.failed + tracking.counts.uncertain > 0);
+    const canDelete = ready && !loading && !preparing && !distributing && !savingParticipant &&
+        !notificationSending && !deleting && !deleteUnknown;
+
+    function finishDeletion() {
+        markVerification(code, false);
+        writeSendMarkers(code, []);
+        setAdminPin('');
+        navigate('/', { replace: true });
+    }
+
+    async function handleDeleteParty(event) {
+        event.preventDefault();
+        if (!canDelete || !deleteOpen || !/^[0-9]{4}$/.test(deletePin) || deleteInFlight.current ||
+            preparingRef.current || participantWrite.current || distributionRef.current) return;
+        deleteInFlight.current = true;
+        setDeleting(true);
+        setDeleteNotice('');
+        const pin = deletePin;
+        setDeletePin('');
+        try {
+            const result = await deleteParty(code, pin);
+            if (result.outcome !== 'confirmed') throw new Error();
+            if (mounted.current) finishDeletion();
+        } catch (failure) {
+            if (!mounted.current) return;
+            const unknown = failure.outcome === 'unknown' || failure.verificationRequired || !failure.status ||
+                (failure.status >= 500 && failure.outcome !== 'rejected');
+            if (unknown) {
+                setDeleteUnknown(true);
+                setDeleteOpen(false);
+                setDeleteNotice('Suppression non confirmée. Vérifiez si la fête existe encore avant toute nouvelle action.');
+            } else {
+                setDeleteNotice(failure.status === 403 ? 'PIN administrateur incorrect.' :
+                    failure.status === 409 ? 'La fête est occupée ou a changé. Actualisez le suivi avant de confirmer à nouveau.' :
+                        'La suppression a été refusée.');
+                if (failure.status === 409) await loadData();
+            }
+        } finally {
+            deleteInFlight.current = false;
+            if (mounted.current) setDeleting(false);
+        }
+    }
+
+    async function verifyDeletion() {
+        if (deleteInFlight.current || !deleteUnknown) return;
+        deleteInFlight.current = true;
+        setDeleting(true);
+        try {
+            const result = await getParty(code);
+            if (!result.success) throw new Error();
+            if (!mounted.current) return;
+            setDeleteNotice('La fête est encore présente. Vérifiez son état avant une nouvelle confirmation.');
+            await loadData();
+            if (mounted.current) setDeleteUnknown(false);
+        } catch (failure) {
+            if (!mounted.current) return;
+            if (failure.status === 404) finishDeletion();
+            else setDeleteNotice('Vérification impossible. La suppression reste non confirmée.');
+        } finally {
+            deleteInFlight.current = false;
+            if (mounted.current) setDeleting(false);
+        }
+    }
+
     const eligibleCount = validTracking && blockedSends ? tracking.notifications.filter(n =>
         n.status === 'pending' && !blockedSends.includes(n.participantId)).length : 0;
     async function handleDistribution() {
-        if (distributionRef.current || !ready || !validTracking || loading || preparing || !eligibleCount ||
+        if (distributionRef.current || deleteInFlight.current || deletionBlocked || !ready || !validTracking || loading || preparing || !eligibleCount ||
             !blockedSends || tracking.reconciliationPending) return;
         if (!window.confirm(`Lancer la distribution pour les notifications encore en attente ? Seules les notifications pending seront demandées, une à la fois. Les autres statuts seront ignorés. Vous pourrez suspendre après la requête en cours.`)) return;
         setDistributing(true);
@@ -322,7 +395,7 @@ function Dashboard({ code }) {
 
     return <>
         <header><h1>🎅 Dashboard Administrateur</h1><p>Gérez votre fête Secret Santa</p></header>
-        <main className="container" aria-busy={loading || preparing || distributing || savingParticipant}>
+        <main className="container" aria-busy={loading || preparing || distributing || savingParticipant || deleting}>
             {partyInfo && <section className="card">
                 <h2>📋 Informations de la Fête</h2>
                 <p><strong>Nom :</strong> {partyInfo.name}</p>
@@ -402,7 +475,7 @@ function Dashboard({ code }) {
                     {blockedSends === null ? <p role="alert">Le stockage local de vérification est indisponible. La distribution est bloquée.</p> :
                         blockedSends.length > 0 && <p role="status">Certaines tentatives doivent encore être vérifiées. Elles sont exclues des reprises tant que leur état persistant ne les confirme pas.</p>}
                     <button className="primary" onClick={handleDistribution}
-                        disabled={!ready || loading || preparing || distributing || !eligibleCount || tracking.reconciliationPending || !blockedSends}>
+                        disabled={!ready || loading || preparing || distributing || deletionBlocked || !eligibleCount || tracking.reconciliationPending || !blockedSends}>
                         Lancer les envois
                     </button>
                     {distributing && <button onClick={pauseDistribution} disabled={pauseRequested}>
@@ -416,12 +489,35 @@ function Dashboard({ code }) {
             </section>
 
             <section className="card">
-                <button className="secondary" onClick={loadData} disabled={loading || preparing || distributing || savingParticipant}>
+                <button className="secondary" onClick={loadData} disabled={loading || preparing || distributing || savingParticipant || deleting}>
                     {loading ? 'Actualisation…' : 'Actualiser le suivi et les participants'}
                 </button>
                 <button onClick={() => navigate('/')}>← Retour à l’accueil</button>
                 {error && <p role="alert" className="alert alert-error">{error}</p>}
                 {successMessage && <p role="status" className="alert alert-success">{successMessage}</p>}
+            </section>
+            <section className="card">
+                <h2>Confidentialité et données</h2>
+                <p>La suppression définitive effacera la fête, les participants, leurs coordonnées, les souhaits, les attributions et les notifications.</p>
+                <p><strong>Cette action est irréversible. Les emails déjà envoyés ne pourront pas être rappelés.</strong></p>
+                {outstanding && <p className="alert alert-error" role="status">Des notifications restent en attente ({tracking.counts.pending}), en échec ({tracking.counts.failed}) ou incertaines ({tracking.counts.uncertain}). Leur suivi sera définitivement perdu.</p>}
+                {drawKnown && !validTracking && <p>Le suivi individuel des emails de cette fête est indisponible.</p>}
+                {(preparing || distributing || notificationSending) && <p role="status">Attendez la fin du tirage ou de l’envoi en cours avant de supprimer la fête.</p>}
+                {!deleteOpen && !deleteUnknown && <button type="button" className="primary" disabled={!canDelete}
+                    onClick={() => { setDeleteOpen(true); setDeletePin(''); setDeleteNotice(''); }}>Supprimer définitivement la fête</button>}
+                {deleteOpen && <form onSubmit={handleDeleteParty}>
+                    <fieldset disabled={!canDelete}>
+                        <label>Confirmez votre PIN administrateur<input type="password" inputMode="numeric" pattern="[0-9]{4}"
+                            autoComplete="off" maxLength={4} required value={deletePin}
+                            onChange={event => setDeletePin(event.target.value)} /></label>
+                        <button className="primary" type="submit" disabled={!canDelete || !/^[0-9]{4}$/.test(deletePin)}>
+                            {deleting ? 'Suppression en cours…' : 'Confirmer la suppression définitive'}
+                        </button>
+                    </fieldset>
+                    <button type="button" disabled={deleting} onClick={() => { setDeleteOpen(false); setDeletePin(''); setDeleteNotice(''); }}>Annuler la suppression</button>
+                </form>}
+                {deleteUnknown && <button type="button" disabled={deleting} onClick={verifyDeletion}>Vérifier si la fête existe encore</button>}
+                {deleteNotice && <p role="alert" className="alert alert-error">{deleteNotice}</p>}
             </section>
         </main>
     </>;

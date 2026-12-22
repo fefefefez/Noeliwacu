@@ -31,7 +31,8 @@ function LocationState() {
 }
 function open(state = null) {
     return render(<MemoryRouter initialEntries={[{ pathname: '/admin/TEST21', state }]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
-        <Routes><Route path="/admin/:code" element={<><AdminDashboard /><LocationState /></>} /></Routes>
+        <Routes><Route path="/admin/:code" element={<><AdminDashboard /><LocationState /></>} />
+            <Route path="/" element={<h1>Accueil test</h1>} /></Routes>
     </MemoryRouter>);
 }
 async function login() {
@@ -68,6 +69,68 @@ beforeEach(() => {
     jest.spyOn(window, 'confirm').mockReturnValue(true);
 });
 afterEach(() => { cleanup(); jest.clearAllTimers(); jest.useRealTimers(); jest.restoreAllMocks(); });
+
+const deletePartyButton = () => screen.getByRole('button', { name: 'Supprimer définitivement la fête' });
+const confirmDeleteParty = pin => {
+    fireEvent.click(deletePartyButton());
+    const input = screen.getByLabelText('Confirmez votre PIN administrateur');
+    expect(input).toHaveValue('');
+    fireEvent.change(input, { target: { value: pin } });
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmer la suppression définitive' }));
+};
+
+for (const done of [false, true]) {
+    test(`suppression de fête ${done ? 'après' : 'avant'} tirage : nouveau PIN et retour accueil`, async () => {
+        reads({ done });
+        api.deleteParty.mockResolvedValue({ success: true, outcome: 'confirmed' });
+        open();
+        expect(screen.queryByRole('button', { name: 'Supprimer définitivement la fête' })).not.toBeInTheDocument();
+        await login();
+        expect(screen.getByText(/Cette action est irréversible/)).toBeInTheDocument();
+        if (done) expect(screen.getByText(/Des notifications restent en attente/)).toBeInTheDocument();
+        confirmDeleteParty('4321');
+        expect(await screen.findByRole('heading', { name: 'Accueil test' })).toBeInTheDocument();
+        expect(api.deleteParty).toHaveBeenCalledTimes(1);
+        expect(api.deleteParty).toHaveBeenCalledWith('TEST21', '4321');
+        expect(JSON.stringify(sessionStorage)).not.toContain('4321');
+    });
+}
+
+test('notification sending : suppression désactivée', async () => {
+    const tracking = { ...pendingTracking, counts: { ...pendingTracking.counts, sending: 1, pending: 1 },
+        notifications: pendingTracking.notifications.map((row, i) => i ? row : { ...row, status: 'sending', attemptCount: 1 }) };
+    reads({ done: true, tracking });
+    open(); await login();
+    expect(deletePartyButton()).toBeDisabled();
+    expect(api.deleteParty).not.toHaveBeenCalled();
+});
+
+test('notifications failed et uncertain : avertissement, annulation et refus du nouveau PIN', async () => {
+    const tracking = { ...pendingTracking, counts: { ...pendingTracking.counts, failed: 1, uncertain: 1, pending: 0 },
+        notifications: pendingTracking.notifications.map((row, i) => ({ ...row, status: i ? 'failed' : 'uncertain', attemptCount: 1 })) };
+    reads({ done: true, tracking });
+    api.deleteParty.mockRejectedValue({ status: 403, outcome: 'rejected' });
+    open(); await login();
+    expect(screen.getByText(/en échec \(1\) ou incertaines \(1\)/)).toBeInTheDocument();
+    fireEvent.click(deletePartyButton());
+    fireEvent.click(screen.getByRole('button', { name: 'Annuler la suppression' }));
+    expect(api.deleteParty).not.toHaveBeenCalled();
+    confirmDeleteParty('9999');
+    expect(await screen.findByText('PIN administrateur incorrect.')).toBeInTheDocument();
+    expect(screen.getByLabelText('Confirmez votre PIN administrateur')).toHaveValue('');
+});
+
+test('suppression incertaine : aucun retry, lecture explicite puis retour accueil si fête absente', async () => {
+    api.deleteParty.mockRejectedValue(new Error('Network error'));
+    open(); await login();
+    confirmDeleteParty('1234');
+    expect(await screen.findByText(/Suppression non confirmée/)).toBeInTheDocument();
+    expect(prepareButton()).toBeDisabled();
+    api.getParty.mockRejectedValueOnce({ status: 404 });
+    fireEvent.click(screen.getByRole('button', { name: 'Vérifier si la fête existe encore' }));
+    expect(await screen.findByRole('heading', { name: 'Accueil test' })).toBeInTheDocument();
+    expect(api.deleteParty).toHaveBeenCalledTimes(1);
+});
 
 test('avant tirage : PIN verifie, participants et familles, aucune generation automatique', async () => {
     open();

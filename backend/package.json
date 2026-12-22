@@ -1,7 +1,7 @@
 {
     "name": "secret-santa-backend",
-    "version": "2.2.0",
-    "description": "Backend pour générateur Secret Santa V2.2",
+    "version": "2.3.0",
+    "description": "Backend pour générateur Secret Santa V2.3",
     "main": "server.js",
     "engines": { "node": ">=20.0.0" },
     "scripts": {
